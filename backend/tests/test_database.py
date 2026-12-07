@@ -152,11 +152,11 @@ def test_interrupted_migration_rollback_and_retry(tmp_path: Path) -> None:
     work = tmp_path / "scripts"
     shutil.copytree(BACKEND / "migrations", work / "migrations")
     ini = work / "alembic.ini"
-    ini.write_text("[alembic]\\nscript_location = %(here)s/migrations\\nsqlalchemy.url = sqlite://\\n")
+    ini.write_text("[alembic]\nscript_location = %(here)s/migrations\nsqlalchemy.url = sqlite://\n")
     version = work / "migrations" / "versions" / "0001_initial_schema.py"
     baseline = version.read_text()
     marker = '    op.create_table("documents",'
-    version.write_text(baseline.replace(marker, '    raise RuntimeError("synthetic injected failure")\\n' + marker, 1))
+    version.write_text(baseline.replace(marker, '    raise RuntimeError("synthetic injected failure")\n' + marker, 1))
     db = tmp_path / "recover.db"
     env = {**os.environ, "TRAPLINE_DATABASE_URL": f"sqlite:///{db}"}
     failed = subprocess.run([sys.executable, "-m", "alembic", "-c", str(ini), "upgrade", "head"],
