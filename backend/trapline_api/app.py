@@ -18,6 +18,7 @@ class HealthResponse(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     # Keep trusted browser origins aligned with the validated runtime port.
     configured_port = (settings if settings is not None else Settings.from_env()).port
+    origin_port = "" if configured_port == 80 else f":{configured_port}"
     app = FastAPI(
         title="Trapline local API",
         version=__version__,
@@ -29,8 +30,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
-            f"http://127.0.0.1:{configured_port}",
-            f"http://localhost:{configured_port}",
+            f"http://127.0.0.1{origin_port}",
+            f"http://localhost{origin_port}",
         ],
         allow_credentials=False,
         allow_methods=["GET"],
