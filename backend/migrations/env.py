@@ -26,9 +26,18 @@ def run_migrations_online() -> None:
     engine = make_engine()
     try:
         with engine.connect() as connection:
-            context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
-            with context.begin_transaction():
-                context.run_migrations()
+            # SQLite's DDL is not transactionally protected by the default
+            # pysqlite behavior. BEGIN before Alembic emits its first DDL.
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+                with context.begin_transaction():
+                    context.run_migrations()
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
     finally:
         engine.dispose()
 
