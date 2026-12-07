@@ -129,13 +129,13 @@ class BlobStore:
             fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                          0o600, dir_fd=directory)
             try:
-                with os.fdopen(fd, "wb", closefd=False) as stream:
-                    stream.write(content)
-                    stream.flush()
-                    os.fsync(fd)
-            finally:
-                os.close(fd)
-            try:
+                try:
+                    with os.fdopen(fd, "wb", closefd=False) as stream:
+                        stream.write(content)
+                        stream.flush()
+                        os.fsync(fd)
+                finally:
+                    os.close(fd)
                 try:
                     os.link(temp_name, digest, src_dir_fd=directory, dst_dir_fd=directory,
                             follow_symlinks=False)
