@@ -161,13 +161,14 @@ def test_interrupted_migration_rollback_and_retry(tmp_path: Path) -> None:
     env = {**os.environ, "TRAPLINE_DATABASE_URL": f"sqlite:///{db}"}
     failed = subprocess.run([sys.executable, "-m", "alembic", "-c", str(ini), "upgrade", "head"],
                             cwd=BACKEND, env=env, capture_output=True, text=True)
-    assert failed.returncode != 0
+    assert failed.returncode != 0 and "synthetic injected failure" in failed.stderr, failed.stderr
     engine = make_engine(f"sqlite:///{db}")
     assert "investigations" not in inspect(engine).get_table_names()
     engine.dispose()
     version.write_text(baseline)
-    subprocess.run([sys.executable, "-m", "alembic", "-c", str(ini), "upgrade", "head"],
-                   cwd=BACKEND, env=env, capture_output=True, text=True, check=True)
+    retried = subprocess.run([sys.executable, "-m", "alembic", "-c", str(ini), "upgrade", "head"],
+                             cwd=BACKEND, env=env, capture_output=True, text=True)
+    assert retried.returncode == 0, retried.stderr
     engine = make_engine(f"sqlite:///{db}")
     assert "evidence" in inspect(engine).get_table_names()
     engine.dispose()
