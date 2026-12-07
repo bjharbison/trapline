@@ -56,7 +56,7 @@ class Relationship(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="RESTRICT"), nullable=False)
     source_entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    target_entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="RESTRICT"), nullable=False)
+    target_entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
     label: Mapped[str] = mapped_column(String(256), nullable=False)
     __table_args__ = (
         Index("ix_relationships_investigation_id", "investigation_id"),
