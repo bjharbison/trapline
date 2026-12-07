@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -39,7 +39,7 @@ class Document(Base):
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
     extracted_text: Mapped[str | None] = mapped_column(Text)
     investigation: Mapped[Investigation] = relationship(back_populates="documents")
-    __table_args__ = (Index("ix_documents_investigation_id", "investigation_id"),)
+    __table_args__ = (Index("ix_documents_investigation_id", "investigation_id"), UniqueConstraint("id", "investigation_id"),)
 
 
 class Entity(Base):
@@ -48,25 +48,37 @@ class Entity(Base):
     investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="RESTRICT"), nullable=False)
     name: Mapped[str] = mapped_column(String(512), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    __table_args__ = (Index("ix_entities_investigation_id", "investigation_id"),)
+    __table_args__ = (Index("ix_entities_investigation_id", "investigation_id"), UniqueConstraint("id", "investigation_id"),)
 
 
 class Relationship(Base):
     __tablename__ = "relationships"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="RESTRICT"), nullable=False)
-    source_entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="RESTRICT"), nullable=False)
+    source_entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
     target_entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="RESTRICT"), nullable=False)
     label: Mapped[str] = mapped_column(String(256), nullable=False)
-    __table_args__ = (Index("ix_relationships_investigation_id", "investigation_id"),)
+    __table_args__ = (
+        Index("ix_relationships_investigation_id", "investigation_id"),
+        UniqueConstraint("id", "investigation_id"),
+        ForeignKeyConstraint(["source_entity_id", "investigation_id"], ["entities.id", "entities.investigation_id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["target_entity_id", "investigation_id"], ["entities.id", "entities.investigation_id"], ondelete="RESTRICT"),
+    )
 
 
 class Evidence(Base):
     __tablename__ = "evidence"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    relationship_id: Mapped[str] = mapped_column(ForeignKey("relationships.id", ondelete="RESTRICT"), nullable=False)
-    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="RESTRICT"), nullable=False)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="RESTRICT"), nullable=False)
+    relationship_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    document_id: Mapped[str] = mapped_column(String(36), nullable=False)
     quote: Mapped[str] = mapped_column(Text, nullable=False)
     start_offset: Mapped[int | None] = mapped_column(Integer)
     end_offset: Mapped[int | None] = mapped_column(Integer)
-    __table_args__ = (Index("ix_evidence_relationship_id", "relationship_id"), Index("ix_evidence_document_id", "document_id"))
+    __table_args__ = (
+        Index("ix_evidence_relationship_id", "relationship_id"),
+        Index("ix_evidence_document_id", "document_id"),
+        Index("ix_evidence_investigation_id", "investigation_id"),
+        ForeignKeyConstraint(["relationship_id", "investigation_id"], ["relationships.id", "relationships.investigation_id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["document_id", "investigation_id"], ["documents.id", "documents.investigation_id"], ondelete="RESTRICT"),
+    )
