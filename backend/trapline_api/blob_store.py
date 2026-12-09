@@ -44,6 +44,9 @@ def _child_dir(parent: int, name: str, *, create: bool, private: bool) -> int:
         raise ValueError("invalid or symlink blob directory") from exc
     try:
         _check_dir(fd, private=private)
+        if create:
+            # Persist the child directory entry, including retries after a failed sync.
+            os.fsync(parent)
     except BaseException:
         os.close(fd)
         raise
@@ -122,6 +125,8 @@ class BlobStore:
             try:
                 if self._read_at(directory, digest) != content:
                     raise ValueError("existing blob checksum mismatch")
+                # A prior publication may have failed its directory sync.
+                os.fsync(directory)
                 return digest
             except FileNotFoundError:
                 pass
@@ -144,6 +149,8 @@ class BlobStore:
                         raise ValueError("existing blob checksum mismatch")
             finally:
                 os.unlink(temp_name, dir_fd=directory)
+            # The inode was synced before linking; persist the final name before success.
+            os.fsync(directory)
             return digest
         finally:
             os.close(directory)
