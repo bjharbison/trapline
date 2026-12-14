@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 from harness import open_page, check, failures
 
 KEY = "sk-test-KEEP-ME-123456"
-STORES = "() => ({ss: sessionStorage.getItem('trapline_llm_key'), ls: Object.keys(localStorage).filter(k => (localStorage.getItem(k)||'').includes('KEEP-ME'))})"
+STORES = "() => ({ss: JSON.parse(sessionStorage.getItem('trapline_llm_key'))?.key ?? null, ls: Object.keys(localStorage).filter(k => (localStorage.getItem(k)||'').includes('KEEP-ME'))})"
 
 
 def reload(pg):

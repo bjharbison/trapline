@@ -601,6 +601,7 @@ async function fetchModels() {
   const status=document.getElementById('conn-status');
   // …/chat/completions → …/models works for every provider's layout (incl. Gemini's /v1beta/openai/)
   const modelsUrl=url.replace(/\/chat\/completions\/?(\?.*)?$/,'/models');
+  status.style.color='#4A7090'; status.textContent='Connecting…';
   try {
     if(modelsUrl===url) throw new Error('Endpoint URL should end in /chat/completions');
     authorizeLLMRequest(url,key,'List Models');
@@ -723,7 +724,7 @@ function renderKeyHelp(prov) {
   }
   if(h.steps.length>1){const ol=add('ol'); h.steps.forEach(t=>add('li',t,ol));} else add('div',h.steps[0]);
   if(h.note) add('div',h.note);
-  if(h.url) add('div','Paste it into the box below. Trapline uses it only in this tab and never saves it. Your text goes to this provider, which charges for usage.').style.marginTop='5px';
+  if(h.url) add('div','Paste it into the box below. Trapline uses it only in this tab; opt-in Keep stores it in session storage for this origin. Your text goes to this provider, which charges for usage.').style.marginTop='5px';
 }
 
 function saveSettings() {
@@ -754,11 +755,9 @@ function syncKeyStore() {
   const origin=parseEndpoint(document.getElementById('llm-url').value.trim())?.origin;
   try {
     if (keep && key && origin && keyOrigin === origin) {
-      sessionStorage.setItem('trapline_llm_key_origin', origin);
-      sessionStorage.setItem('trapline_llm_key', key);
+      sessionStorage.setItem('trapline_llm_key', JSON.stringify({key, origin}));
     } else {
       sessionStorage.removeItem('trapline_llm_key');
-      sessionStorage.removeItem('trapline_llm_key_origin');
     }
   } catch {}
 }
@@ -771,12 +770,12 @@ function loadSettings() {
     const m=localStorage.getItem('trapline_llm_model'); if(m) document.getElementById('llm-model').value=m;
   } catch {}
   try {
-    const k=sessionStorage.getItem('trapline_llm_key');
-    const savedOrigin=sessionStorage.getItem('trapline_llm_key_origin');
+    let record;
+    try { record=JSON.parse(sessionStorage.getItem('trapline_llm_key')); } catch {} // old raw keys are unbound
     const origin=parseEndpoint(document.getElementById('llm-url').value.trim())?.origin;
-    if(k && origin && savedOrigin===origin){
+    if(typeof record?.key==='string' && record.key && origin && record.origin===origin){
       keyOrigin=origin;
-      document.getElementById('llm-key').value=k;
+      document.getElementById('llm-key').value=record.key;
       document.getElementById('llm-key-keep').checked=true;
     } else clearEndpointKey(); // discard old, unbound session keys too
   } catch {}
@@ -1529,7 +1528,7 @@ async function runAnalysis() {
     if (state.engine === 'llm') {
       // ── LLM PATH ──
       if (text.length > LLM_CHAR_CAP) toast(`⚠ Text is ${text.length.toLocaleString()} chars — LLM mode analyzes only the first ${LLM_CHAR_CAP.toLocaleString()}`, 'warn');
-      setStep('◉ Calling local LLM…');
+      setStep('◉ Calling configured model…');
       analysis = await callLLM(text, maxEntities);
       setStep('◉ Computing SNA…');
     } else {

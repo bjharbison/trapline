@@ -14,6 +14,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch()
     ctx = browser.new_context()
     seen = []
+    requests = []
     def intercept(route):
         req = route.request
         if req.url.startswith("file:"):
@@ -27,6 +28,7 @@ with sync_playwright() as p:
     ctx.route("**/*", intercept)
     route_vendor(ctx)
     pg = ctx.new_page()
+    pg.on('request', lambda req: requests.append(req.url))
     pg.goto(PAGE)
     pg.wait_for_function("typeof d3 !== 'undefined' && typeof nlp !== 'undefined'")
     pg.click("#pill-llm")
@@ -107,6 +109,7 @@ with sync_playwright() as p:
     pg.wait_for_function("!document.getElementById('btn-test').disabled")
     check(any(u == LOCAL and m == "POST" and not a for u, m, a in seen), "local request has no previous key")
     check(all(u != OTHER for u, _, _ in seen), "local redirect blocked")
+    check(OTHER not in requests, "browser never issued a redirected request")
     ctx.close()
     browser.close()
 
