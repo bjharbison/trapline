@@ -223,7 +223,7 @@ blockquote.evidence{margin:0 0 6px;padding:7px 9px 7px 10px;border-left:2px soli
                   title="How do I get an API key? Click for steps">?</button></div>
               <div id="key-help" class="notice notice-info" style="display:none;font-size:.56rem"></div>
               <input type="password" id="llm-key" class="inp" placeholder="sk-… or blank for local"
-                autocomplete="off" style="font-size:.63rem" oninput="syncKeyStore()" />
+                autocomplete="off" style="font-size:.63rem" oninput="bindKeyToEndpoint()" />
               <label for="llm-key-keep" style="display:flex;align-items:center;gap:6px;margin-top:5px;font-size:.56rem;color:#4A7090;cursor:pointer;text-transform:none;letter-spacing:0">
                 <input type="checkbox" id="llm-key-keep" onchange="syncKeyStore()" style="accent-color:#00C8FF;margin:0" />
                 Keep key for this tab — survives refresh, gone when the tab closes
@@ -450,7 +450,43 @@ const PROVIDERS = {
 const LOCAL_MAX_TOKENS = 3000;   // small local models: keep output bounded
 const CLOUD_MAX_TOKENS = 16000;  // hosted models may spend part of this on hidden reasoning
 
-function urlHost(url) { try { return new URL(url).hostname; } catch { return ''; } }
+// Accept only explicit HTTP(S) endpoints. Userinfo/query/fragment are excluded:
+// credentials belong in the key field, not in URLs persisted as settings.
+function parseEndpoint(value) {
+  if (!/^https?:\/\//i.test(value) || /[\x00-\x20\x7f\\]/.test(value)) return null;
+  try {
+    const u = new URL(value);
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname ||
+        u.username || u.password || u.search || u.hash ||
+        /[?#]/.test(value)) return null;
+    return u;
+  } catch { return null; }
+}
+function urlHost(url) { return parseEndpoint(url)?.hostname || ''; }
+let keyOrigin = '';
+
+function authorizeLLMRequest(url, key, action) {
+  const endpoint = parseEndpoint(url);
+  if (!endpoint) throw new Error('Enter a valid HTTP(S) endpoint without credentials, query or fragment');
+  if (key && keyOrigin !== endpoint.origin) {
+    clearEndpointKey();
+    throw new Error('Endpoint origin changed — re-enter the API key for this endpoint');
+  }
+  if (!isLoopback(endpoint.hostname)) {
+    if (key && endpoint.protocol !== 'https:')
+      throw new Error('API keys require HTTPS for non-loopback endpoints');
+    const transport = endpoint.protocol === 'http:' ? ' This connection is unencrypted.' : '';
+    if (!confirm('Allow ' + action + ' to contact ' + endpoint.origin +
+      '? Data sent may leave this machine.' + transport)) {
+      throw new Error('External model request cancelled');
+    }
+  }
+}
+
+// Never follow redirects, send ambient cookies or disclose the page URL.
+function llmFetchOptions(options) {
+  return {...options, redirect:'error', credentials:'omit', referrerPolicy:'no-referrer'};
+}
 
 function providerFromUrl(url) {
   const host = urlHost(url);
@@ -466,7 +502,7 @@ function pickProvider(p) {
   document.getElementById('llm-model').value = '';
   document.getElementById('llm-model-select').style.display = 'none';
   document.getElementById('llm-key').value = '';   // never carry one provider's key to another
-  syncKeyStore();
+  clearEndpointKey();
   document.getElementById('conn-status').textContent = '';
   updateEgressNotice();
   saveSettings();
@@ -542,9 +578,10 @@ async function testConnection() {
     if(!url)   throw new Error('Enter an endpoint URL');
     if(!model) throw new Error('Enter a model name, or click List Models');
     if(!key && providerFromUrl(url)!=='local' && providerFromUrl(url)!=='custom') throw new Error('This provider needs an API key');
+    authorizeLLMRequest(url,key,'Test Connection');
     // 256, not 5: reasoning models spend tokens before they answer
     const body=llmBody(url, model, [{role:'user',content:'Reply with the single word: OK'}], 256);
-    const r=await fetch(url,{method:'POST',headers:llmHeaders(url,key),body:JSON.stringify(body)}).catch(e=>{throw llmNetworkHint(e,url);});
+    const r=await fetch(url,llmFetchOptions({method:'POST',headers:llmHeaders(url,key),body:JSON.stringify(body)})).catch(e=>{throw llmNetworkHint(e,url);});
     if(!r.ok) throw await llmError(r, model);
     const d=await r.json();
     const reply=d.choices?.[0]?.message?.content||d.content?.[0]?.text||'';
@@ -566,8 +603,10 @@ async function fetchModels() {
   const modelsUrl=url.replace(/\/chat\/completions\/?(\?.*)?$/,'/models');
   try {
     if(modelsUrl===url) throw new Error('Endpoint URL should end in /chat/completions');
+    authorizeLLMRequest(url,key,'List Models');
+    if (parseEndpoint(modelsUrl)?.origin !== parseEndpoint(url)?.origin) throw new Error('Invalid model list endpoint');
     const headers=llmHeaders(url,key,true); delete headers['Content-Type'];
-    const r=await fetch(modelsUrl,{headers}).catch(e=>{throw llmNetworkHint(e,url);});
+    const r=await fetch(modelsUrl,llmFetchOptions({headers})).catch(e=>{throw llmNetworkHint(e,url);});
     if(!r.ok) throw await llmError(r);
     const d=await r.json();
     // Drop models that can't do chat (embeddings, speech, images, moderation)
@@ -610,13 +649,18 @@ function pickModel(name){
 // Anything that isn't loopback counts as "leaves this machine" — including a Tailscale
 // or LAN host, which is still another computer.
 function isLoopback(host) {
-  return host==='localhost' || host.endsWith('.localhost') || host==='[::1]' || /^127\./.test(host);
+  if (host === 'localhost' || host === '[::1]') return true;
+  // The URL parser canonicalizes actual IPv4 addresses; DNS names are not IPs.
+  const octets = host.split('.');
+  return octets.length === 4 && octets[0] === '127' &&
+    octets.every(n => /^(0|[1-9]\d{0,2})$/.test(n) && Number(n) <= 255);
 }
 
 function updateEgressNotice() {
   const el = document.getElementById('egress-notice');
   const url  = document.getElementById('llm-url').value.trim();
   const host = urlHost(url);
+  if (keyOrigin && keyOrigin !== parseEndpoint(url)?.origin) clearEndpointKey();
   // Keep the rest of the panel in step with the URL (typed, picked, or restored)
   const prov = providerFromUrl(url);
   const sel  = document.getElementById('llm-provider');
@@ -631,12 +675,12 @@ function updateEgressNotice() {
   renderKeyHelp(prov);
   if (host && isLoopback(host)) {
     el.className = 'notice notice-info';
-    el.textContent = 'Local endpoint — your text goes only to a model on this machine.';
+    el.textContent = 'Loopback endpoint — Trapline contacts this machine, but the model server may relay data elsewhere.';
   } else {
     el.className = 'notice notice-warn';
     el.textContent = host
       ? `⚠ Your text leaves this machine — it will be sent to ${host}. Don't use this for material that must stay local.`
-      : '⚠ Endpoint URL is not valid. Use a full URL, e.g. http://localhost:11434/v1/chat/completions';
+      : '⚠ Use a valid HTTP(S) endpoint without credentials, query or fragment.';
   }
 }
 
@@ -684,7 +728,9 @@ function renderKeyHelp(prov) {
 
 function saveSettings() {
   try {
-    localStorage.setItem('trapline_llm_url',   document.getElementById('llm-url').value);
+    const url = document.getElementById('llm-url').value.trim();
+    if (parseEndpoint(url)) localStorage.setItem('trapline_llm_url', url);
+    else localStorage.removeItem('trapline_llm_url');
     localStorage.setItem('trapline_llm_model', document.getElementById('llm-model').value);
   } catch {}
 }
@@ -692,19 +738,47 @@ function saveSettings() {
 // The API key is memory-only by default. With "Keep key for this tab" ticked it goes to sessionStorage: survives
 // a refresh in this tab, never shared with other tabs or sites, gone when the tab closes. Never localStorage —
 // on a shared origin (GitHub Pages, file://) that would be readable by every other page there, indefinitely.
+function clearEndpointKey() {
+  keyOrigin = '';
+  document.getElementById('llm-key').value = '';
+  syncKeyStore();
+}
+function bindKeyToEndpoint() {
+  const field = document.getElementById('llm-key');
+  keyOrigin = field.value.trim() ? (parseEndpoint(document.getElementById('llm-url').value.trim())?.origin || '') : '';
+  if (!keyOrigin) field.value = '';
+  syncKeyStore();
+}
 function syncKeyStore() {
   const key=document.getElementById('llm-key').value.trim(), keep=document.getElementById('llm-key-keep').checked;
-  try { if(keep&&key) sessionStorage.setItem('trapline_llm_key', key); else sessionStorage.removeItem('trapline_llm_key'); } catch {}
+  const origin=parseEndpoint(document.getElementById('llm-url').value.trim())?.origin;
+  try {
+    if (keep && key && origin && keyOrigin === origin) {
+      sessionStorage.setItem('trapline_llm_key_origin', origin);
+      sessionStorage.setItem('trapline_llm_key', key);
+    } else {
+      sessionStorage.removeItem('trapline_llm_key');
+      sessionStorage.removeItem('trapline_llm_key_origin');
+    }
+  } catch {}
 }
 function loadSettings() {
   try {
-    const k=sessionStorage.getItem('trapline_llm_key');
-    if(k){ document.getElementById('llm-key').value=k; document.getElementById('llm-key-keep').checked=true; }
+    const e=localStorage.getItem('trapline_engine'); if(e) setEngine(e);
+    const u=localStorage.getItem('trapline_llm_url');
+    if(u && parseEndpoint(u)) document.getElementById('llm-url').value=u;
+    else if(u) localStorage.removeItem('trapline_llm_url');
+    const m=localStorage.getItem('trapline_llm_model'); if(m) document.getElementById('llm-model').value=m;
   } catch {}
   try {
-    const e=localStorage.getItem('trapline_engine'); if(e) setEngine(e);
-    const u=localStorage.getItem('trapline_llm_url'); if(u) document.getElementById('llm-url').value=u;
-    const m=localStorage.getItem('trapline_llm_model'); if(m) document.getElementById('llm-model').value=m;
+    const k=sessionStorage.getItem('trapline_llm_key');
+    const savedOrigin=sessionStorage.getItem('trapline_llm_key_origin');
+    const origin=parseEndpoint(document.getElementById('llm-url').value.trim())?.origin;
+    if(k && origin && savedOrigin===origin){
+      keyOrigin=origin;
+      document.getElementById('llm-key').value=k;
+      document.getElementById('llm-key-keep').checked=true;
+    } else clearEndpointKey(); // discard old, unbound session keys too
   } catch {}
 }
 
@@ -749,6 +823,7 @@ async function callLLM(text, maxEntities) {
   const prov = providerFromUrl(url);
   if (!key && prov!=='local' && prov!=='custom') throw new Error('This provider needs an API key — enter it in the LLM config');
 
+  authorizeLLMRequest(url,key,'analysis (including source text)');
   const headers = llmHeaders(url, key);
 
   // Animated progress — small models take 30–120s
@@ -767,13 +842,13 @@ async function callLLM(text, maxEntities) {
   }, 1800);
 
   try {
-    const r = await fetch(url, {
+    const r = await fetch(url, llmFetchOptions({
       method:'POST', headers,
       body: JSON.stringify(llmBody(url, model, [
         {role:'system', content:'You are a JSON-only extraction engine. Output only valid JSON. No markdown. No explanation.'},
         {role:'user',   content: buildLLMPrompt(text, maxEntities)}
       ], llmMaxTokens(url)))
-    }).catch(e=>{ throw llmNetworkHint(e, url); });
+    })).catch(e=>{ throw llmNetworkHint(e, url); });
     if (!r.ok) throw await llmError(r, model);
     const data = await r.json();
     const raw  = data.choices?.[0]?.message?.content
@@ -2074,7 +2149,7 @@ document.addEventListener('keydown',e=>{
 });
 
 // Persist LLM settings on change
-document.getElementById('llm-url').addEventListener('change', saveSettings);
+document.getElementById('llm-url').addEventListener('change', () => { updateEgressNotice(); saveSettings(); });
 document.getElementById('llm-model').addEventListener('change', saveSettings);
 document.getElementById('llm-url').addEventListener('input', updateEgressNotice);
 

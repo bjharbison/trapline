@@ -36,6 +36,7 @@ with sync_playwright() as p:
     hosts = ["**/api.anthropic.com/**", "**/api.openai.com/**", "**/generativelanguage.googleapis.com/**",
              "**/openrouter.ai/**", "**/api.x.ai/**", "http://localhost:11434/**", "**/llm.example.test/**"]
     ctx, pg, errors = open_page(b, lambda c: [c.route(h, handler) for h in hosts])
+    pg.on("dialog", lambda dialog: dialog.accept())  # synthetic, intercepted provider requests only
     pg.click("#pill-llm")
 
     def test(prov, resp, model="Opus"):
