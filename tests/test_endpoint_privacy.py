@@ -95,7 +95,7 @@ with sync_playwright() as p:
     check(any(a == "Bearer " + KEY for _, _, a in seen), "credential reaches only its bound origin")
     seen.clear()
     pg.click("#btn-models")
-    pg.wait_for_function("document.getElementById('conn-status').textContent.startswith('✗')")
+    pg.wait_for_function("document.getElementById('conn-status').textContent.startsWith('✗')")
     check(any(u.endswith("/models") and m == "GET" for u, m, _ in seen), "approved list reaches mock origin")
     check(all(u != OTHER for u, _, _ in seen), "list redirect blocked")
     seen.clear()
