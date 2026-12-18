@@ -61,6 +61,7 @@ with sync_playwright() as p:
 
     print("default state")
     check(pg.evaluate("state.engine") == "local", "engine defaults to local NLP")
+    pg.on("dialog", lambda dialog: dialog.accept())  # synthetic, intercepted provider requests only
     pg.click("#pill-llm")
     check(pg.input_value("#llm-provider") == "local", "provider defaults to local")
     check(pg.get_attribute("#small-model-notice", "style").find("block") >= 0, "small-model notice shown for local")

@@ -40,7 +40,7 @@ with sync_playwright() as p:
         check(a.count() == 1 and a.get_attribute("href") == url, f"{prov}: links to {url}")
         check(a.get_attribute("target") == "_blank" and "noopener" in a.get_attribute("rel"), f"{prov}: new tab, no opener")
         check(pg.locator("#key-help li").count() >= 3, f"{prov}: step-by-step list")
-        check("never saves it" in pg.text_content("#key-help"), f"{prov}: says the key is not saved")
+        check("opt-in Keep stores it in session storage for this origin" in pg.text_content("#key-help"), f"{prov}: accurately describes opt-in session storage")
     pg.select_option("#llm-provider", "custom")
     check("Your server decides" in pg.text_content("#key-help"), "custom: points at the server's docs")
     pg.fill("#llm-url", "https://api.openai.com/v1/chat/completions"); pg.dispatch_event("#llm-url", "input")
