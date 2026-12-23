@@ -41,12 +41,20 @@ def test_ancestor_permissions_rechecked_on_read_and_write(tmp_path):
 
 
 @pytest.mark.parametrize("mode", [0o40755, 0o41777])
-def test_untrusted_owner_rejected_even_if_sticky(monkeypatch, mode):
-    # Model metadata for a directory owned by a different, non-root UID.
+def test_untrusted_owner_rejected_even_if_sticky(monkeypatch, mode, tmp_path):
+    # Model metadata only for a sentinel descriptor, not pytest's real files.
     other_uid = 12345 if os.getuid() != 12345 else 12346
-    monkeypatch.setattr(os, "fstat", lambda fd: SimpleNamespace(st_uid=other_uid, st_mode=mode))
-    with pytest.raises(ValueError, match="owner"):
-        _check_dir(-1, private=False)
+    real_fstat = os.fstat
+    with (tmp_path / "control").open("w+b") as control:
+        control.write(b"synthetic")
+        control.flush()
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "fstat", lambda fd: SimpleNamespace(st_uid=other_uid, st_mode=mode)
+                       if fd == -1 else real_fstat(fd))
+            assert os.fstat(control.fileno()).st_size == len(b"synthetic")
+            with pytest.raises(ValueError, match="owner"):
+                _check_dir(-1, private=False)
+        assert os.fstat is real_fstat
 
 
 def test_parent_traversal_rejected(tmp_path):
