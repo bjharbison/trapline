@@ -3,6 +3,9 @@
 Directory-relative descriptors and O_NOFOLLOW prevent link-following between
 checking a path and opening it. This implementation assumes POSIX local storage.
 Metadata commit / orphan reconciliation is a separate V2.0 integration gate.
+Trusted ancestors must be owned by root or the current user; shared writable
+ancestors require the sticky bit. This is not isolation from root or same-UID
+processes, and assumes local POSIX permission and sticky-bit semantics.
 """
 from __future__ import annotations
 
@@ -27,9 +30,11 @@ def _check_dir(fd: int, private: bool) -> None:
         raise ValueError("blob storage component is not a directory")
     if private and (mode.st_uid != os.getuid() or mode.st_mode & 0o077):
         raise ValueError("blob directory must be private and owned by current user")
-    # World-writable non-sticky ancestors permit path replacement.
-    if mode.st_mode & 0o002 and not mode.st_mode & stat.S_ISVTX:
-        raise ValueError("unsafe world-writable blob ancestor")
+    # Sticky directories protect child names only when their owner is trusted.
+    if mode.st_uid not in (0, os.getuid()):
+        raise ValueError("untrusted blob ancestor owner")
+    if mode.st_mode & 0o022 and not mode.st_mode & stat.S_ISVTX:
+        raise ValueError("unsafe group/world-writable blob ancestor")
 
 
 def _child_dir(parent: int, name: str, *, create: bool, private: bool) -> int:
@@ -58,6 +63,8 @@ class BlobStore:
         if not 0 < max_bytes <= MAX_BLOB_BYTES:
             raise ValueError("invalid blob limit")
         self.root = Path(root).expanduser().absolute()
+        if ".." in self.root.parts:
+            raise ValueError("parent traversal in blob storage root")
         self.max_bytes = max_bytes
         fd = self._root_fd(create=True)
         os.close(fd)
@@ -66,6 +73,7 @@ class BlobStore:
         components = self.root.parts
         fd = os.open("/", DIR_FLAGS)
         try:
+            _check_dir(fd, private=False)
             for i, component in enumerate(components[1:]):
                 next_fd = _child_dir(fd, component, create=create, private=i == len(components) - 2)
                 os.close(fd)
