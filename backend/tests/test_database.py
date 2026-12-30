@@ -132,8 +132,9 @@ def test_reject_permissive_or_symlink_database_paths(tmp_path: Path) -> None:
     unsafe = tmp_path / "unsafe"
     unsafe.mkdir(mode=0o700)
     unsafe.chmod(0o777)
-    with pytest.raises(ValueError, match="directory"):
+    with pytest.raises(ValueError, match="unsafe group/world-writable database ancestor"):
         make_engine(f"sqlite:///{unsafe / 'case.db'}")
+    assert not (unsafe / "case.db").exists()
     unsafe.chmod(0o700)
     db = unsafe / "case.db"
     db.write_bytes(b"")
